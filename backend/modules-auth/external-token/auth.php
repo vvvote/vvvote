@@ -58,6 +58,32 @@ class ExternalTokenAuth extends Auth {
 	}
 
 	/**
+	 * Only allow http(s) URLs whose host resolves exclusively to public IP addresses
+	 * (election-supplied URLs must not reach internal services)
+	 */
+	static function isPublicHttpUrl($url) {
+		if (! is_string($url)) return false;
+		$scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+		$host   = parse_url($url, PHP_URL_HOST);
+		if (($scheme !== 'http' && $scheme !== 'https') || ! is_string($host) || $host === '') return false;
+		$host = trim($host, '[]');
+		if (filter_var($host, FILTER_VALIDATE_IP)) $ips = array($host);
+		else {
+			$ips = array();
+			$records = @dns_get_record($host, DNS_A | DNS_AAAA);
+			if (is_array($records)) foreach ($records as $r) {
+				if (isset($r['ip']))   $ips[] = $r['ip'];
+				if (isset($r['ipv6'])) $ips[] = $r['ipv6'];
+			}
+		}
+		if (count($ips) === 0) return false;
+		foreach ($ips as $ip) {
+			if (! filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) return false;
+		}
+		return true;
+	}
+
+	/**
 	 * 
 	 * @param unknown $configId
 	 * @return unknown|boolean false if 'configId' is not set, array otherwise
@@ -87,6 +113,7 @@ class ExternalTokenAuth extends Auth {
 			$url           = $this->db->getCheckTokenUrl($electionId);
 			$verifierPassw = '';
 			$verifyCert    = false;
+			if (! self::isPublicHttpUrl($url)) WrongRequestException::throwException(2352, 'checkTokenUrl must be a http(s) URL pointing to a public host', '');
 		}
 		// $url = 'http://www.webhod.ra/vvvote2/test/externaltoken.html';
 		
@@ -130,6 +157,7 @@ class ExternalTokenAuth extends Auth {
 			return $ret;
 		} else {
 			if (isset($req['checkTokenUrl']) && gettype($req['checkTokenUrl']) == 'string')	{
+				if (! self::isPublicHttpUrl($req['checkTokenUrl'])) WrongRequestException::throwException(2351, 'checkTokenUrl must be a http(s) URL pointing to a public host', '');
 				$ok = $this->newElection($electionId, $req['checkTokenUrl']);
 				if (! $ok) InternalServerError::throwException(2710, 'Internal server error: error saving election auth information', "request received: \n" . var_export($req, true));
 				return $ret;
